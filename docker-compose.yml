@@ -1,0 +1,86 @@
+services:
+  # ── PostgreSQL ──
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: peersight
+      POSTGRES_PASSWORD: peersight
+      POSTGRES_DB: peersight
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./peersight-api/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U peersight"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── API Server (Go) ──
+  api:
+    build:
+      context: ./peersight-api
+      dockerfile: Dockerfile
+    ports:
+      - "4000:4000"
+    environment:
+      DATABASE_URL: postgres://peersight:peersight@db:5432/peersight?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      PORT: "4000"
+      ENV: development
+      ALLOWED_ORIGINS: http://localhost:5173
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ── App UI (Vue.js) ──
+  app:
+    build:
+      context: ./peersight-app
+      dockerfile: Dockerfile
+    ports:
+      - "5173:80"
+    environment:
+      VITE_API_URL: http://localhost:4000
+    depends_on:
+      - api
+
+  # ── Agent (WireGuard node monitor) ──
+  # Uncomment to run agent on the same host as Docker.
+  # For production, install as a standalone binary on each WG host.
+  # agent:
+  #   build:
+  #     context: ./peersight-agent
+  #     dockerfile: Dockerfile
+  #   environment:
+  #     PEERSIGHT_API_URL: http://api:4000
+  #     PEERSIGHT_HOST_ID: ${HOST_ID:-00000000-0000-0000-0000-000000000002}
+  #     PEERSIGHT_TOKEN: ${AGENT_TOKEN:-dev-agent-token}
+  #     PEERSIGHT_INTERVAL: "30"
+  #     PEERSIGHT_READ_ONLY: "false"
+  #   volumes:
+  #     - /etc/wireguard:/etc/wireguard:ro
+  #   network_mode: host
+  #   cap_add:
+  #     - NET_ADMIN
+  #   depends_on:
+  #     - api
+
+  # ── Broker (SIEM/log integration) ──
+  # Uncomment to enable event forwarding to external systems.
+  # broker:
+  #   build:
+  #     context: ./peersight-broker
+  #     dockerfile: Dockerfile
+  #   environment:
+  #     PEERSIGHT_API_URL: http://api:4000
+  #     PEERSIGHT_TOKEN: ${BROKER_TOKEN:-dev-broker-token}
+  #     PEERSIGHT_INTERVAL: "15"
+  #   volumes:
+  #     - ./peersight-broker/config.yml:/etc/peersight/broker.yml:ro
+  #   depends_on:
+  #     - api
+
+volumes:
+  pgdata:
